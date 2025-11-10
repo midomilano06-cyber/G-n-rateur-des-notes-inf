@@ -1,7 +1,7 @@
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { GoogleGenAI, Type } from "@google/genai";
-import { sectionsData, painFieldsData, initialPainState, scenariosData, defaultLayoutSettings, complexityOptions } from './constants';
+import { sectionsData, painFieldsData, initialPainState, scenariosData, defaultLayoutSettings, complexityOptions, offlineAssistantData } from './constants';
 import type { FormState, PainState, Option, SavedState, LayoutSettings, Patient, SectionData, GeneratedNoteRecord } from './types';
 import CollapsibleSection from './components/CollapsibleSection';
 import RadioGroup from './components/RadioGroup';
@@ -19,6 +19,13 @@ import PatientManager from './components/PatientManager';
 import PatientModal from './components/PatientModal';
 import ShiftReportGenerator from './components/ShiftReportGenerator';
 import AccessCodeScreen from './components/AccessCodeScreen'; // New import
+
+type AnsweredQuestion = {
+    question: string;
+    complexity: string;
+    response: string;
+    timestamp: number;
+};
 
 const App: React.FC = () => {
   // Auth State
@@ -229,6 +236,21 @@ const App: React.FC = () => {
   const [assistantResponse, setAssistantResponse] = useState('');
   const [isGeneratingAssistant, setIsGeneratingAssistant] = useState(false);
   const [assistantError, setAssistantError] = useState<string | null>(null);
+  const [isProcessingAssistantQueue, setIsProcessingAssistantQueue] = useState(false);
+  const [processingAssistantMessage, setProcessingAssistantMessage] = useState<string | null>(null);
+  const [answeredOfflineQuestions, setAnsweredOfflineQuestions] = useState<AnsweredQuestion[]>(() => {
+    try {
+        const saved = localStorage.getItem('answeredOfflineQuestions');
+        return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+        return [];
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem('answeredOfflineQuestions', JSON.stringify(answeredOfflineQuestions));
+  }, [answeredOfflineQuestions]);
+
 
   // Shift Report State
   const [generatedNotesHistory, setGeneratedNotesHistory] = useState<GeneratedNoteRecord[]>([]);
@@ -887,11 +909,91 @@ Réponds IMPÉRATIVEMENT au format JSON en respectant le schéma fourni.`;
 
   }, [buildClinicalData, patients]);
 
+  const processAssistantOfflineQueue = useCallback(async () => {
+    const savedQueueJSON = localStorage.getItem('assistantOfflineQueue');
+    if (!savedQueueJSON) return;
+
+    let queue;
+    try {
+        queue = JSON.parse(savedQueueJSON);
+        if (!Array.isArray(queue) || queue.length === 0) {
+            localStorage.removeItem('assistantOfflineQueue');
+            return;
+        }
+    } catch (e) {
+        console.error("Failed to parse assistant offline queue, clearing it.", e);
+        localStorage.removeItem('assistantOfflineQueue');
+        return;
+    }
+
+    setIsProcessingAssistantQueue(true);
+    setProcessingAssistantMessage(`Traitement de ${queue.length} question(s) en attente...`);
+
+    const successfullyProcessedIndices: number[] = [];
+    const newAnswers: AnsweredQuestion[] = [];
+
+    for (const [index, request] of queue.entries()) {
+        try {
+            const { clinicalQuestion, complexityLevel, timestamp } = request;
+
+            const prompt = `RÔLE: Tu es un assistant clinique IA expert, conçu pour le personnel infirmier travaillant dans le système de santé du Québec.
+TÂCHE: Réponds à la question clinique suivante de manière scientifique, concise et adaptée au contexte québécois.
+NIVEAU DE COMPLEXITÉ: "${complexityLevel}".
+- Si 'Simple': Explique en termes clairs et accessibles, comme si tu t'adressais à un patient ou un étudiant débutant. Évite le jargon complexe.
+- Si 'Détaillé': Fournis une réponse technique et précise pour un professionnel de la santé, en utilisant des termes cliniques appropriés et en mentionnant potentiellement des considérations spécifiques au Québec si pertinent.
+
+QUESTION: "${clinicalQuestion}"
+
+RÉPONSE:`;
+
+            // @ts-ignore
+            const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+            const response = await ai.models.generateContent({
+                model: 'gemini-2.5-flash',
+                contents: prompt,
+            });
+
+            newAnswers.push({
+                question: clinicalQuestion,
+                complexity: complexityLevel,
+                response: response.text,
+                timestamp: timestamp
+            });
+            successfullyProcessedIndices.push(index);
+
+        } catch (error) {
+            console.error(`Erreur lors du traitement de la question hors ligne #${index + 1}:`, error);
+        }
+    }
+
+    if (newAnswers.length > 0) {
+        setAnsweredOfflineQuestions(prev => [...prev, ...newAnswers].sort((a, b) => b.timestamp - a.timestamp));
+    }
+
+    const remainingQueue = queue.filter((_: any, index: number) => !successfullyProcessedIndices.includes(index));
+
+    if (remainingQueue.length === 0) {
+        localStorage.removeItem('assistantOfflineQueue');
+        setProcessingAssistantMessage('Toutes les questions en attente ont été traitées !');
+    } else {
+        localStorage.setItem('assistantOfflineQueue', JSON.stringify(remainingQueue));
+        const failedCount = remainingQueue.length;
+        const successCount = successfullyProcessedIndices.length;
+        setProcessingAssistantMessage(`${successCount} question(s) traitée(s). ${failedCount} question(s) n'ont pas pu être traitée(s) et seront réessayées plus tard.`);
+    }
+
+    setTimeout(() => {
+        setIsProcessingAssistantQueue(false);
+        setProcessingAssistantMessage(null);
+    }, 5000);
+}, []);
+
   useEffect(() => {
     if (effectiveIsOnline) {
       processOfflineQueue();
+      processAssistantOfflineQueue();
     }
-  }, [effectiveIsOnline, processOfflineQueue]);
+  }, [effectiveIsOnline, processOfflineQueue, processAssistantOfflineQueue]);
 
 
   const handleGenerateNote = useCallback(async () => {
@@ -1033,13 +1135,38 @@ Réponds IMPÉRATIVEMENT au format JSON en respectant le schéma fourni.`;
     }
   }, [formState, isFormEmpty, selectedPatientId, patients, effectiveIsOnline, initialFormState, buildClinicalData, noteToRegenerate, settings.isOfflineQueueEnabled, generateNarrativeOfflineNote]);
   
+  const generateAssistantResponseOffline = (question: string, complexity: string): string => {
+    const qLower = question.toLowerCase().trim();
+    
+    // Find a matching answer in the offline database
+    const faqEntry = offlineAssistantData.find(entry => 
+      entry.keywords.some(keyword => qLower.includes(keyword))
+    );
+
+    let response = '';
+
+    if (faqEntry) {
+        response = faqEntry.answer;
+    } else {
+        return `[HORS LIGNE] Question non reconnue.
+Désolé, je n'ai pas de réponse pré-enregistrée pour cette question en mode hors ligne. Votre question a été sauvegardée et sera traitée en priorité par l'IA dès que la connexion sera rétablie.
+En cas d'urgence, veuillez vous référer aux protocoles de votre établissement.`;
+    }
+
+    return `[HORS LIGNE] Réponse préliminaire :
+${response}
+
+NOTE : Une réponse complète et détaillée sera générée par l'IA une fois la connexion rétablie. Vous la trouverez dans la section "Réponses traitées hors ligne".`;
+};
+
   const handleGenerateAssistantResponse = useCallback(async () => {
     if (!clinicalQuestion.trim()) return;
     setIsGeneratingAssistant(true);
     setAssistantError(null);
     setAssistantResponse('');
 
-    const prompt = `RÔLE: Tu es un assistant clinique IA expert, conçu pour le personnel infirmier travaillant dans le système de santé du Québec.
+    if (effectiveIsOnline) {
+        const prompt = `RÔLE: Tu es un assistant clinique IA expert, conçu pour le personnel infirmier travaillant dans le système de santé du Québec.
 TÂCHE: Réponds à la question clinique suivante de manière scientifique, concise et adaptée au contexte québécois.
 NIVEAU DE COMPLEXITÉ: "${complexityLevel}".
 - Si 'Simple': Explique en termes clairs et accessibles, comme si tu t'adressais à un patient ou un étudiant débutant. Évite le jargon complexe.
@@ -1049,22 +1176,49 @@ QUESTION: "${clinicalQuestion}"
 
 RÉPONSE:`;
 
-    try {
-      // @ts-ignore
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-      });
-      
-      setAssistantResponse(response.text);
-    } catch (error) {
-      console.error("Erreur lors de la génération de la réponse de l'assistant :", error);
-      setAssistantError("Une erreur est survenue. L'IA n'a pas pu générer de réponse. Veuillez réessayer.");
-    } finally {
-      setIsGeneratingAssistant(false);
+        try {
+          // @ts-ignore
+          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+          const response = await ai.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: prompt,
+          });
+          
+          setAssistantResponse(response.text);
+        } catch (error) {
+          console.error("Erreur lors de la génération de la réponse de l'assistant :", error);
+          setAssistantError("Une erreur est survenue. L'IA n'a pas pu générer de réponse. Veuillez réessayer.");
+        } finally {
+          setIsGeneratingAssistant(false);
+        }
+    } else {
+        // --- OFFLINE LOGIC ---
+        try {
+            // Generate and display an immediate, preliminary offline response
+            const offlineResponse = generateAssistantResponseOffline(clinicalQuestion, complexityLevel);
+            setAssistantResponse(offlineResponse);
+
+            // Still queue the question for a full AI response later
+            const savedQueueJSON = localStorage.getItem('assistantOfflineQueue');
+            const queue = savedQueueJSON ? JSON.parse(savedQueueJSON) : [];
+            
+            const offlineRequest = {
+                clinicalQuestion,
+                complexityLevel,
+                timestamp: Date.now()
+            };
+
+            queue.push(offlineRequest);
+            localStorage.setItem('assistantOfflineQueue', JSON.stringify(queue));
+
+        } catch (error) {
+            console.error("Erreur lors de la sauvegarde de la question hors ligne :", error);
+            setAssistantError("Une erreur est survenue lors de la sauvegarde de la question pour une utilisation hors ligne.");
+        } finally {
+            setIsGeneratingAssistant(false);
+        }
     }
-  }, [clinicalQuestion, complexityLevel]);
+  }, [clinicalQuestion, complexityLevel, effectiveIsOnline]);
 
 
   const handleGenerateShiftReport = useCallback(async () => {
@@ -1369,6 +1523,11 @@ RÉPONSE (en format Markdown) :`;
                         error={assistantError}
                         onGenerate={handleGenerateAssistantResponse}
                         complexityOptions={complexityOptions}
+                        isOnline={effectiveIsOnline}
+                        isProcessingQueue={isProcessingAssistantQueue}
+                        processingMessage={processingAssistantMessage}
+                        answeredOfflineQuestions={answeredOfflineQuestions}
+                        onClearAnsweredQuestions={() => setAnsweredOfflineQuestions([])}
                     />
                 </CollapsibleSection>
                 <SaveLoad 

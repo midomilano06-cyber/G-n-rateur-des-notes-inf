@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import RadioGroup from './RadioGroup';
 import type { Option } from '../types';
@@ -15,6 +16,19 @@ const CopyIcon: React.FC<{className?: string}> = ({ className }) => (
     </svg>
 );
 
+const XCircleIcon: React.FC<{ className?: string }> = ({ className }) => (
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+);
+
+interface AnsweredQuestion {
+    question: string;
+    complexity: string;
+    response: string;
+    timestamp: number;
+}
+
 interface ClinicalAssistantProps {
     question: string;
     onQuestionChange: (value: string) => void;
@@ -25,6 +39,11 @@ interface ClinicalAssistantProps {
     error: string | null;
     onGenerate: () => void;
     complexityOptions: Option[];
+    isOnline: boolean;
+    isProcessingQueue: boolean;
+    processingMessage: string | null;
+    answeredOfflineQuestions: AnsweredQuestion[];
+    onClearAnsweredQuestions: () => void;
 }
 
 const ClinicalAssistant: React.FC<ClinicalAssistantProps> = ({
@@ -36,7 +55,12 @@ const ClinicalAssistant: React.FC<ClinicalAssistantProps> = ({
     isLoading,
     error,
     onGenerate,
-    complexityOptions
+    complexityOptions,
+    isOnline,
+    isProcessingQueue,
+    processingMessage,
+    answeredOfflineQuestions,
+    onClearAnsweredQuestions,
 }) => {
     const [isCopied, setIsCopied] = useState(false);
 
@@ -47,6 +71,8 @@ const ClinicalAssistant: React.FC<ClinicalAssistantProps> = ({
             setTimeout(() => setIsCopied(false), 2000);
         }
     };
+
+    const isOfflineResponse = response.includes('[HORS LIGNE]');
 
     return (
         <div className="space-y-4">
@@ -78,8 +104,14 @@ const ClinicalAssistant: React.FC<ClinicalAssistantProps> = ({
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-teal-600 hover:bg-teal-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-teal-500 disabled:bg-slate-400 dark:disabled:bg-slate-600 disabled:cursor-not-allowed transition-colors"
             >
                 <SparkleIcon className="w-5 h-5" />
-                {isLoading ? 'Réflexion en cours...' : 'Générer la Réponse'}
+                {isLoading ? 'Réflexion en cours...' : (isOnline ? 'Générer la Réponse' : "Mettre en file d'attente")}
             </button>
+            
+            {isProcessingQueue && (
+                <div className="bg-blue-100 border-l-4 border-blue-500 text-blue-700 p-3 mt-4" role="status">
+                    <p className="text-sm">{processingMessage}</p>
+                </div>
+            )}
 
             {(response || isLoading || error) && (
                 <div className="mt-4">
@@ -88,8 +120,8 @@ const ClinicalAssistant: React.FC<ClinicalAssistantProps> = ({
                     {error && <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-3" role="alert"><p>{error}</p></div>}
                     {response && !isLoading && (
                          <div className="relative">
-                            <div className="prose prose-sm dark:prose-invert max-w-none bg-slate-50 dark:bg-slate-800/50 p-3 rounded-md whitespace-pre-wrap text-slate-700 dark:text-slate-300">
-                                {response}
+                            <div className={`prose prose-sm dark:prose-invert max-w-none bg-slate-50 dark:bg-slate-800/50 p-3 rounded-md whitespace-pre-wrap text-slate-700 dark:text-slate-300 ${isOfflineResponse ? 'border-l-4 border-amber-400 dark:border-amber-500' : ''}`}>
+                                {response.replace('[HORS LIGNE]', '').trim()}
                             </div>
                             <button
                                 onClick={handleCopy}
@@ -100,6 +132,34 @@ const ClinicalAssistant: React.FC<ClinicalAssistantProps> = ({
                             </button>
                         </div>
                     )}
+                </div>
+            )}
+
+            {answeredOfflineQuestions.length > 0 && (
+                <div className="mt-6">
+                    <div className="flex justify-between items-center mb-2">
+                        <h3 className="text-md font-semibold text-slate-700 dark:text-slate-300">Réponses traitées hors ligne</h3>
+                        <button 
+                            onClick={onClearAnsweredQuestions} 
+                            className="text-xs text-red-500 hover:text-red-700 dark:hover:text-red-400 font-medium flex items-center gap-1"
+                            title="Effacer les réponses traitées"
+                        >
+                            <XCircleIcon className="w-4 h-4" />
+                            Tout effacer
+                        </button>
+                    </div>
+                    <div className="space-y-3 max-h-60 overflow-y-auto p-3 bg-slate-50 dark:bg-slate-800/50 rounded-md border border-slate-200 dark:border-slate-700">
+                        {answeredOfflineQuestions.map(({ question, complexity, response, timestamp }) => (
+                            <details key={timestamp} className="bg-white dark:bg-slate-800 p-3 rounded-md shadow-sm">
+                                <summary className="cursor-pointer text-sm font-medium text-slate-800 dark:text-slate-200">
+                                    {question} <span className="text-xs text-slate-500">({complexity})</span>
+                                </summary>
+                                <div className="prose prose-sm dark:prose-invert max-w-none mt-2 pt-2 border-t border-slate-200 dark:border-slate-600 whitespace-pre-wrap text-slate-700 dark:text-slate-300">
+                                    {response}
+                                </div>
+                            </details>
+                        ))}
+                    </div>
                 </div>
             )}
         </div>

@@ -1,3 +1,4 @@
+
 export interface Option {
   value: string;
   label: string;
@@ -156,4 +157,9 @@ export interface GeneratedNoteRecord {
   timestamp: number;
   formState: FormState; // Store the state that generated the note
   isOffline?: boolean;
+}
+
+export interface OfflineFAQ {
+  keywords: string[];
+  answer: string;
 }
