@@ -1,8 +1,8 @@
-
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { GoogleGenAI, Type } from "@google/genai";
+import jsPDF from 'jspdf'; // Import jsPDF for PDF generation
 import { sectionsData, painFieldsData, initialPainState, scenariosData, defaultLayoutSettings, complexityOptions, offlineAssistantData } from './constants';
-import type { FormState, PainState, Option, SavedState, LayoutSettings, Patient, SectionData, GeneratedNoteRecord } from './types';
+import type { FormState, PainState, Option, SavedState, LayoutSettings, Patient, SectionData, GeneratedNoteRecord, OfflineKnowledgeItem, ProcessedKnowledgeItem } from './types';
 import CollapsibleSection from './components/CollapsibleSection';
 import RadioGroup from './components/RadioGroup';
 import CheckboxGroup from './components/CheckboxGroup';
@@ -26,6 +26,31 @@ type AnsweredQuestion = {
     response: string;
     timestamp: number;
 };
+
+const SparkleIcon: React.FC<{className?: string}> = ({ className }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456zM16.898 20.562L16.25 21.75l-.648-1.188a2.25 2.25 0 01-1.47-1.47L12.964 18l1.188-.648a2.25 2.25 0 011.47-1.47L16.25 15l.648 1.188a2.25 2.25 0 011.47 1.47L19.536 18l-1.188.648a2.25 2.25 0 01-1.47 1.47z" />
+  </svg>
+);
+
+const XCircleIcon: React.FC<{ className?: string }> = ({ className }) => (
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+);
+
+const DocumentDownloadIcon: React.FC<{className?: string}> = ({ className }) => (
+    <svg xmlns="http://www.w3.org/2000/svg" className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2-2z" />
+    </svg>
+);
+
+const DocumentArrowUpIcon: React.FC<{className?: string}> = ({ className }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m3.75 9V14m0 0a.007.007 0 01.007.007H12a.007.007 0 01-.007.007zM14.25 12h2.25m0 0a.007.007 0 01.007.007H14.25a.007.007 0 01.007.007zM6.75 21L3 17.25m0 0L6.75 13.5M3 17.25h6.75m0 0V21" />
+  </svg>
+);
+
 
 const App: React.FC = () => {
   // Auth State
@@ -250,6 +275,42 @@ const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('answeredOfflineQuestions', JSON.stringify(answeredOfflineQuestions));
   }, [answeredOfflineQuestions]);
+
+
+  // NEW: Offline Knowledge Base State
+  const [knowledgeInput, setKnowledgeInput] = useState('');
+  const [pdfFile, setPdfFile] = useState<File | null>(null); // New state for PDF file
+  const [isPdfProcessing, setIsPdfProcessing] = useState(false); // New state for PDF processing
+  const pdfFileInputRef = useRef<HTMLInputElement>(null); // Ref for PDF file input
+
+  const [offlineKnowledgeQueue, setOfflineKnowledgeQueue] = useState<OfflineKnowledgeItem[]>(() => {
+      try {
+          const saved = localStorage.getItem('offlineKnowledgeQueue');
+          return saved ? JSON.parse(saved) : [];
+      } catch (e) {
+          console.error("Failed to parse offlineKnowledgeQueue from localStorage", e);
+          return [];
+      }
+  });
+  const [processedKnowledge, setProcessedKnowledge] = useState<ProcessedKnowledgeItem[]>(() => {
+      try {
+          const saved = localStorage.getItem('processedKnowledge');
+          return saved ? JSON.parse(saved) : [];
+      } catch (e) {
+          console.error("Failed to parse processedKnowledge from localStorage", e);
+          return [];
+      }
+  });
+  const [isProcessingKnowledgeQueue, setIsProcessingKnowledgeQueue] = useState(false);
+  const [processingKnowledgeMessage, setProcessingKnowledgeMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+      localStorage.setItem('offlineKnowledgeQueue', JSON.stringify(offlineKnowledgeQueue));
+  }, [offlineKnowledgeQueue]);
+
+  useEffect(() => {
+      localStorage.setItem('processedKnowledge', JSON.stringify(processedKnowledge));
+  }, [processedKnowledge]);
 
 
   // Shift Report State
@@ -988,12 +1049,78 @@ RÉPONSE:`;
     }, 5000);
 }, []);
 
+    // NEW: Offline Knowledge Processing Queue
+    const processOfflineKnowledgeQueue = useCallback(async () => {
+        if (!offlineKnowledgeQueue.length) return;
+
+        setIsProcessingKnowledgeQueue(true);
+        setProcessingKnowledgeMessage(`Traitement de ${offlineKnowledgeQueue.length} article(s) en attente par l'IA...`);
+
+        const successfullyProcessedIds: string[] = [];
+        const newProcessedItems: ProcessedKnowledgeItem[] = [];
+
+        for (const item of offlineKnowledgeQueue) {
+            try {
+                const prompt = `RÔLE: Tu es un assistant clinique IA expert.
+                TÂCHE: Lis attentivement l'article fourni ci-dessous. Extrais-en les 5 faits clés les plus importants ou génère 3-5 questions-réponses (FAQ) pertinentes pour un professionnel de la santé, en te basant exclusivement sur le texte. Présente ces informations de manière concise et structurée.
+                
+                ARTICLE:
+                """
+                ${item.content}
+                """
+                
+                Réponse (en français, sous forme de liste de faits ou de Q&A):`;
+
+                // @ts-ignore
+                const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+                const response = await ai.models.generateContent({
+                    model: 'gemini-2.5-flash',
+                    contents: prompt,
+                });
+
+                newProcessedItems.push({
+                    id: item.id,
+                    originalContentSnippet: item.content.substring(0, 100) + (item.content.length > 100 ? '...' : ''),
+                    aiSummary: response.text,
+                    timestamp: item.timestamp,
+                    processedTimestamp: Date.now(),
+                });
+                successfullyProcessedIds.push(item.id);
+
+            } catch (error) {
+                console.error(`Erreur lors du traitement de l'article hors ligne ${item.id}:`, error);
+                // Don't mark as processed if there was an error, it will be retried.
+            }
+        }
+
+        if (newProcessedItems.length > 0) {
+            setProcessedKnowledge(prev => [...prev, ...newProcessedItems].sort((a, b) => b.processedTimestamp - a.processedTimestamp));
+        }
+
+        setOfflineKnowledgeQueue(prev => prev.filter(item => !successfullyProcessedIds.includes(item.id)));
+
+        if (successfullyProcessedIds.length === offlineKnowledgeQueue.length) {
+            setProcessingKnowledgeMessage('Tous les articles en attente ont été traités par l\'IA !');
+        } else if (successfullyProcessedIds.length > 0) {
+            setProcessingKnowledgeMessage(`${successfullyProcessedIds.length} article(s) traité(s). ${offlineKnowledgeQueue.length - successfullyProcessedIds.length} article(s) en attente de réessai.`);
+        } else {
+            setProcessingKnowledgeMessage("Aucun article n'a pu être traité. Réessai plus tard.");
+        }
+
+        setTimeout(() => {
+            setIsProcessingKnowledgeQueue(false);
+            setProcessingKnowledgeMessage(null);
+        }, 5000);
+    }, [offlineKnowledgeQueue]);
+
+
   useEffect(() => {
     if (effectiveIsOnline) {
       processOfflineQueue();
       processAssistantOfflineQueue();
+      processOfflineKnowledgeQueue(); // NEW
     }
-  }, [effectiveIsOnline, processOfflineQueue, processAssistantOfflineQueue]);
+  }, [effectiveIsOnline, processOfflineQueue, processAssistantOfflineQueue, processOfflineKnowledgeQueue]);
 
 
   const handleGenerateNote = useCallback(async () => {
@@ -1138,7 +1265,17 @@ Réponds IMPÉRATIVEMENT au format JSON en respectant le schéma fourni.`;
   const generateAssistantResponseOffline = (question: string, complexity: string): string => {
     const qLower = question.toLowerCase().trim();
     
-    // Find a matching answer in the offline database
+    // 1. First, search in dynamically processed knowledge from user input
+    for (const item of processedKnowledge) {
+        if (item.aiSummary.toLowerCase().includes(qLower) || item.originalContentSnippet.toLowerCase().includes(qLower)) {
+            return `[HORS LIGNE - Connaissance Personnelle] Réponse basée sur votre contenu ajouté :
+            ${item.aiSummary}
+            
+            NOTE : Une réponse complète par l'IA pourrait affiner cela si la connexion est disponible.`;
+        }
+    }
+
+    // 2. Fallback to predefined FAQ
     const faqEntry = offlineAssistantData.find(entry => 
       entry.keywords.some(keyword => qLower.includes(keyword))
     );
@@ -1149,14 +1286,14 @@ Réponds IMPÉRATIVEMENT au format JSON en respectant le schéma fourni.`;
         response = faqEntry.answer;
     } else {
         return `[HORS LIGNE] Question non reconnue.
-Désolé, je n'ai pas de réponse pré-enregistrée pour cette question en mode hors ligne. Votre question a été sauvegardée et sera traitée en priorité par l'IA dès que la connexion sera rétablie.
+Désolé, je n'ai pas de réponse pré-enregistrée pour cette question en mode hors ligne, ni dans votre base de connaissances personnelle. Votre question a été sauvegardée et sera traitée en priorité par l'IA dès que la connexion sera rétablie.
 En cas d'urgence, veuillez vous référer aux protocoles de votre établissement.`;
     }
 
     return `[HORS LIGNE] Réponse préliminaire :
 ${response}
 
-NOTE : Une réponse complète et détaillée sera générée par l'IA une fois la connexion rétablie. Vous la trouverez dans la section "Réponses traitées hors ligne".`;
+NOTE : Une réponse complète et détaillée sera générée par l'IA une fois la connexion rétablie. Vous la trouverez dans la section "Réponses traitées hors ligne" de l'Assistant.`;
 };
 
   const handleGenerateAssistantResponse = useCallback(async () => {
@@ -1218,7 +1355,150 @@ RÉPONSE:`;
             setIsGeneratingAssistant(false);
         }
     }
-  }, [clinicalQuestion, complexityLevel, effectiveIsOnline]);
+  }, [clinicalQuestion, complexityLevel, effectiveIsOnline, generateAssistantResponseOffline]);
+
+  // NEW: Handlers for Offline Knowledge Base
+  const handleAddKnowledgeToQueue = useCallback(() => {
+    if (!knowledgeInput.trim()) return;
+
+    const newKnowledgeItem: OfflineKnowledgeItem = {
+        id: Date.now().toString(),
+        content: knowledgeInput,
+        timestamp: Date.now(),
+    };
+    setOfflineKnowledgeQueue(prev => [...prev, newKnowledgeItem]);
+    setKnowledgeInput(''); // Clear input after adding
+
+    // Provide immediate feedback to user
+    setProcessingKnowledgeMessage('Contenu ajouté à la file d\'attente. Il sera traité par l\'IA à la prochaine connexion.');
+    setTimeout(() => setProcessingKnowledgeMessage(null), 5000);
+}, [knowledgeInput]);
+
+const handlePdfUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    if (file.type !== 'application/pdf') {
+        setProcessingKnowledgeMessage('Veuillez sélectionner un fichier PDF.');
+        setTimeout(() => setProcessingKnowledgeMessage(null), 5000);
+        return;
+    }
+
+    setIsPdfProcessing(true);
+    setProcessingKnowledgeMessage(`Lecture du PDF "${file.name}"...`);
+
+    try {
+        // In a real application, you would use a library like pdfjs-dist here
+        // to extract text content from the PDF.
+        // For this example, we'll use a placeholder text.
+        
+        // Example with pdfjs-dist (requires proper setup with worker):
+        // const arrayBuffer = await file.arrayBuffer();
+        // const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        // let pdfText = '';
+        // for (let i = 1; i <= pdf.numPages; i++) {
+        //     const page = await pdf.getPage(i);
+        //     const textContent = await page.getTextContent();
+        //     pdfText += textContent.items.map((s: any) => s.str).join(' ') + '\n';
+        // }
+        
+        const simulatedContent = `[Contenu du PDF "${file.name}" - Pour une extraction réelle du texte d'un PDF, une bibliothèque comme "pdfjs-dist" est nécessaire. Ce texte est un substitut.]\n\nNom du fichier: ${file.name}\nTaille: ${(file.size / 1024).toFixed(2)} KB\nType: ${file.type}\nDernière modification: ${new Date(file.lastModified).toLocaleString()}`;
+
+        const newKnowledgeItem: OfflineKnowledgeItem = {
+            id: Date.now().toString(),
+            content: simulatedContent,
+            timestamp: Date.now(),
+        };
+        setOfflineKnowledgeQueue(prev => [...prev, newKnowledgeItem]);
+        setPdfFile(null); // Clear selected PDF
+        if (pdfFileInputRef.current) {
+            pdfFileInputRef.current.value = ''; // Clear file input value
+        }
+
+        setProcessingKnowledgeMessage('PDF ajouté à la file d\'attente. Le contenu sera traité par l\'IA à la prochaine connexion. Note: L\'extraction complète du texte PDF nécessite une bibliothèque dédiée.');
+        setTimeout(() => setProcessingKnowledgeMessage(null), 8000);
+
+    } catch (error) {
+        console.error("Erreur lors du traitement du fichier PDF:", error);
+        setProcessingKnowledgeMessage("Échec de la lecture du fichier PDF. Veuillez réessayer ou utiliser l'entrée texte manuelle.");
+        setTimeout(() => setProcessingKnowledgeMessage(null), 5000);
+    } finally {
+        setIsPdfProcessing(false);
+    }
+}, []);
+
+
+const handleDeleteQueuedKnowledge = useCallback((id: string) => {
+    setOfflineKnowledgeQueue(prev => prev.filter(item => item.id !== id));
+}, []);
+
+const handleDeleteProcessedKnowledge = useCallback((id: string) => {
+    setProcessedKnowledge(prev => prev.filter(item => item.id !== id));
+}, []);
+
+// NEW: Function to export processed knowledge to PDF
+const handleExportKnowledgeToPdf = useCallback(() => {
+    const doc = new jsPDF({
+        orientation: 'p',
+        unit: 'mm',
+        format: 'a4'
+    });
+
+    let yOffset = 15;
+    const margin = 10;
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const lineHeight = 7; // mm
+    const sectionSpacing = 10; // mm
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text('Base de Connaissances Personnelle - Résumés IA', margin, yOffset);
+    yOffset += 10;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(`Exporté le: ${new Date().toLocaleString('fr-CA')}`, margin, yOffset);
+    yOffset += 10;
+
+    if (processedKnowledge.length === 0) {
+        doc.text('Aucun article traité dans la base de connaissances.', margin, yOffset);
+    } else {
+        processedKnowledge.forEach((item, index) => {
+            if (yOffset > pageHeight - margin - (3 * lineHeight)) { // Check if enough space for next section (title + some lines)
+                doc.addPage();
+                yOffset = margin;
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(18);
+                doc.text('Base de Connaissances Personnelle - Résumés IA (suite)', margin, yOffset);
+                yOffset += 10;
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(10);
+                doc.text(`Exporté le: ${new Date().toLocaleString('fr-CA')}`, margin, yOffset);
+                yOffset += 10;
+            }
+
+            // Section Header
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(12);
+            doc.text(`Article #${index + 1}: ${item.originalContentSnippet}`, margin, yOffset);
+            yOffset += 6;
+            
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            doc.text(`(Traité le: ${new Date(item.processedTimestamp).toLocaleString('fr-CA')})`, margin, yOffset);
+            yOffset += 6;
+
+            // AI Summary Content
+            doc.setFontSize(10);
+            const splitSummary = doc.splitTextToSize(item.aiSummary, pageWidth - (2 * margin));
+            doc.text(splitSummary, margin, yOffset);
+            yOffset += (splitSummary.length * lineHeight) + sectionSpacing;
+        });
+    }
+
+    doc.save('base_connaissances_ia.pdf');
+}, [processedKnowledge]);
 
 
   const handleGenerateShiftReport = useCallback(async () => {
@@ -1530,6 +1810,126 @@ RÉPONSE (en format Markdown) :`;
                         onClearAnsweredQuestions={() => setAnsweredOfflineQuestions([])}
                     />
                 </CollapsibleSection>
+
+                {/* NEW: Offline Knowledge Base Feeding Section */}
+                <CollapsibleSection
+                    title="Alimenter la Base de Connaissances"
+                    isOpen={openRightSectionId === 'knowledge'} 
+                    onToggle={() => handleRightSectionToggle('knowledge')}
+                    isFilled={offlineKnowledgeQueue.length > 0 || processedKnowledge.length > 0}
+                >
+                    <div className="space-y-4">
+                        <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
+                            Ajoutez des articles ou du texte pour enrichir la base de connaissances de l'assistant. Le contenu sera traité par l'IA lorsque vous serez en ligne.
+                        </p>
+                        <div>
+                            <label htmlFor="knowledge-input" className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-2">Coller un article ou du texte ici</label>
+                            <textarea
+                                id="knowledge-input"
+                                rows={6}
+                                value={knowledgeInput}
+                                onChange={(e) => setKnowledgeInput(e.target.value)}
+                                className="w-full p-2 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 rounded-md focus:ring-2 focus:ring-teal-500 focus:border-teal-500 transition-colors"
+                                placeholder="Ex: Copiez-collez un article scientifique, un protocole ou des informations pertinentes."
+                                disabled={isPdfProcessing}
+                            />
+                        </div>
+                        <button
+                            onClick={handleAddKnowledgeToQueue}
+                            disabled={!knowledgeInput.trim() || isPdfProcessing}
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-teal-600 hover:bg-teal-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-teal-500 disabled:bg-slate-400 dark:disabled:bg-slate-600 disabled:cursor-not-allowed transition-colors"
+                        >
+                            <SparkleIcon className="w-5 h-5" />
+                            Ajouter à la file d'attente
+                        </button>
+
+                        <div className="flex items-center justify-center text-slate-500 dark:text-slate-400">
+                            <hr className="flex-grow border-slate-200 dark:border-slate-700" />
+                            <span className="mx-3 text-xs">OU</span>
+                            <hr className="flex-grow border-slate-200 dark:border-slate-700" />
+                        </div>
+
+                        {/* PDF Import Option */}
+                        <div>
+                            <input
+                                type="file"
+                                accept=".pdf"
+                                onChange={handlePdfUpload}
+                                ref={pdfFileInputRef}
+                                className="hidden"
+                                disabled={isPdfProcessing}
+                            />
+                            <button
+                                onClick={() => pdfFileInputRef.current?.click()}
+                                disabled={isPdfProcessing}
+                                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:bg-slate-400 dark:disabled:bg-slate-600 disabled:cursor-not-allowed transition-colors"
+                            >
+                                <DocumentArrowUpIcon className="w-5 h-5" />
+                                {isPdfProcessing ? 'Traitement du PDF...' : 'Importer un PDF'}
+                            </button>
+                        </div>
+
+                        {isProcessingKnowledgeQueue && (
+                            <div className="bg-blue-100 border-l-4 border-blue-500 text-blue-700 p-3 mt-4" role="status">
+                                <p className="text-sm">{processingKnowledgeMessage}</p>
+                            </div>
+                        )}
+
+                        {offlineKnowledgeQueue.length > 0 && (
+                            <div className="mt-4">
+                                <h3 className="text-md font-semibold text-slate-700 dark:text-slate-300 mb-2">En attente de traitement ({offlineKnowledgeQueue.length})</h3>
+                                <div className="space-y-3 max-h-60 overflow-y-auto p-3 bg-slate-50 dark:bg-slate-800/50 rounded-md border border-slate-200 dark:border-slate-700">
+                                    {offlineKnowledgeQueue.map(item => (
+                                        <div key={item.id} className="bg-white dark:bg-slate-800 p-3 rounded-md shadow-sm flex justify-between items-center">
+                                            <span className="text-sm text-slate-700 dark:text-slate-300 truncate">
+                                                {item.content.substring(0, 50)}...
+                                                <span className="text-xs text-slate-500 ml-2">({new Date(item.timestamp).toLocaleTimeString()})</span>
+                                            </span>
+                                            <button onClick={() => handleDeleteQueuedKnowledge(item.id)} className="p-1 rounded-full hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors" title="Supprimer de la file d'attente">
+                                                <XCircleIcon className="w-4 h-4 text-red-500" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        
+                        {/* NEW PDF EXPORT BUTTON FOR KNOWLEDGE BASE */}
+                        {processedKnowledge.length > 0 && (
+                            <button
+                                onClick={handleExportKnowledgeToPdf}
+                                disabled={processedKnowledge.length === 0}
+                                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-slate-400 dark:disabled:bg-slate-600 disabled:cursor-not-allowed transition-colors mt-4"
+                            >
+                                <DocumentDownloadIcon className="w-5 h-5" />
+                                Exporter la base en PDF
+                            </button>
+                        )}
+
+                        {processedKnowledge.length > 0 && (
+                            <div className="mt-4">
+                                <h3 className="text-md font-semibold text-slate-700 dark:text-slate-300 mb-2">Base de connaissances personnelle ({processedKnowledge.length})</h3>
+                                <div className="space-y-3 max-h-60 overflow-y-auto p-3 bg-slate-50 dark:bg-slate-800/50 rounded-md border border-slate-200 dark:border-slate-700">
+                                    {processedKnowledge.map(item => (
+                                        <details key={item.id} className="bg-white dark:bg-slate-800 p-3 rounded-md shadow-sm">
+                                            <summary className="cursor-pointer text-sm font-medium text-slate-800 dark:text-slate-200">
+                                                {item.originalContentSnippet}
+                                                <span className="text-xs text-slate-500 ml-2">({new Date(item.processedTimestamp).toLocaleDateString()})</span>
+                                            </summary>
+                                            <div className="prose prose-sm dark:prose-invert max-w-none mt-2 pt-2 border-t border-slate-200 dark:border-slate-600 whitespace-pre-wrap text-slate-700 dark:text-slate-300">
+                                                {item.aiSummary}
+                                            </div>
+                                            <button onClick={() => handleDeleteProcessedKnowledge(item.id)} className="mt-2 p-1 rounded-full text-red-500 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors" title="Supprimer de la base de connaissances">
+                                                <XCircleIcon className="w-4 h-4" /> Supprimer
+                                            </button>
+                                        </details>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </CollapsibleSection>
+
                 <SaveLoad 
                   savedStates={savedStates}
                   onSave={handleSaveState}

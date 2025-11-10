@@ -18,20 +18,24 @@
         tailwind.config = {
           darkMode: 'class',
           theme: {
-            extend: {},
+            extend:{},
           },
         }
     </script>
   <script type="importmap">
 {
   "imports": {
-    "react/": "https://aistudiocdn.com/react@^19.2.0/",
-    "react": "https://aistudiocdn.com/react@^19.2.0",
-    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react": "https://aistudiocdn.com/react@^19.2.0/index.js",
+    "react-dom/client": "https://aistudiocdn.com/react-dom@^19.2.0/client.js",
+    "react/jsx-runtime": "https://aistudiocdn.com/react@^19.2.0/jsx-runtime.js",
     "@google/genai": "https://aistudiocdn.com/@google/genai@^1.28.0",
     "docx": "https://aistudiocdn.com/docx@^8.5.0",
     "file-saver": "https://aistudiocdn.com/file-saver@^2.0.5",
     "jspdf": "https://aistudiocdn.com/jspdf@^2.5.1"
+    // To enable full PDF text extraction in the browser, uncomment the line below
+    // and install the 'pdfjs-dist' package. Example: "pdfjs-dist": "https://aistudiocdn.com/pdfjs-dist@^4.3.136/"
+    // Note: PDF.js requires a worker setup for full functionality, which is beyond a simple import.
+    // This example uses a placeholder for content extraction.
   }
 }
 </script>

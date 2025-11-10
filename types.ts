@@ -1,4 +1,5 @@
 
+
 export interface Option {
   value: string;
   label: string;
@@ -162,4 +163,18 @@ export interface GeneratedNoteRecord {
 export interface OfflineFAQ {
   keywords: string[];
   answer: string;
+}
+
+export interface OfflineKnowledgeItem {
+  id: string; // Unique identifier
+  content: string; // Raw text content
+  timestamp: number;
+}
+
+export interface ProcessedKnowledgeItem {
+  id: string; // Unique identifier, possibly same as original OfflineKnowledgeItem
+  originalContentSnippet: string; // A short snippet of the original article
+  aiSummary: string; // AI-generated summary or extracted facts/Q&A
+  timestamp: number;
+  processedTimestamp: number; // When it was processed by AI
 }
